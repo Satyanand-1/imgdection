@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>License Plate OCR</title>
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+    <style>
+        body { font-family: Arial, sans-serif; text-align: center; padding: 20px; }
+        #inputImage { margin: 15px 0; }
+        #canvas, #cropCanvas { border: 2px solid #ddd; margin-top: 10px; }
+        #result { margin-top: 20px; padding: 10px; border: 1px solid #ddd; background: #f9f9f9; min-height: 50px; }
+        .loading { color: blue; font-style: italic; }
+    </style>
+</head>
+<body>
+    <h1>🚗 License Plate OCR</h1>
+    <p>Upload or take a picture, crop the license plate, and extract the text.</p>
+
+    <input type="file" id="inputImage" accept="image/*" capture="camera"><br>
+    <canvas id="canvas"></canvas><br>
+    <button id="cropButton">Crop & Recognize</button>
+    <canvas id="cropCanvas" style="display:none;"></canvas>
+
+    <div id="result">Extracted text will appear here.</div>
+
+    <script>
+        const inputImage = document.getElementById('inputImage');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const cropCanvas = document.getElementById('cropCanvas');
+        const cropCtx = cropCanvas.getContext('2d');
+        const resultDiv = document.getElementById('result');
+
+        let img = new Image();
+        let startX, startY, endX, endY, isDrawing = false;
+
+        // Load selected image
+        inputImage.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                img.onload = function() {
+                    canvas.width = img.width > 600 ? 600 : img.width;
+                    canvas.height = img.height * (canvas.width / img.width);
+                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                };
+                img.src = event.target.result;
+            };
+            reader.readAsDataURL(file);
+        });
+
+        // Draw selection rectangle
+        canvas.addEventListener('mousedown', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            startX = e.clientX - rect.left;
+            startY = e.clientY - rect.top;
+            isDrawing = true;
+        });
+
+        canvas.addEventListener('mousemove', (e) => {
+            if (!isDrawing) return;
+            const rect = canvas.getBoundingClientRect();
+            endX = e.clientX - rect.left;
+            endY = e.clientY - rect.top;
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            ctx.strokeStyle = 'red';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(startX, startY, endX - startX, endY - startY);
+        });
+
+        canvas.addEventListener('mouseup', () => isDrawing = false);
+
+        // Crop and OCR
+        document.getElementById('cropButton').addEventListener('click', async () => {
+            if (startX == null || startY == null || endX == null || endY == null) {
+                alert('Please draw a rectangle around the license plate first.');
+                return;
+            }
+
+            const cropWidth = endX - startX;
+            const cropHeight = endY - startY;
+            cropCanvas.width = cropWidth;
+            cropCanvas.height = cropHeight;
+            cropCtx.drawImage(canvas, startX, startY, cropWidth, cropHeight, 0, 0, cropWidth, cropHeight);
+
+            // Preprocess (grayscale + threshold)
+            const imageData = cropCtx.getImageData(0, 0, cropWidth, cropHeight);
+            let data = imageData.data;
+            for (let i = 0; i < data.length; i += 4) {
+                let avg = (data[i] + data[i+1] + data[i+2]) / 3;
+                avg = avg > 120 ? 255 : 0; // threshold
+                data[i] = data[i+1] = data[i+2] = avg;
+            }
+            cropCtx.putImageData(imageData, 0, 0);
+
+            // OCR with whitelist
+            resultDiv.innerHTML = '<div class="loading">🔄 Recognizing text...</div>';
+            try {
+                const { data: { text } } = await Tesseract.recognize(
+                    cropCanvas.toDataURL(),
+                    'eng',
+                    {
+                        tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-',
+                        logger: m => console.log(m)
+                    }
+                );
+                resultDiv.innerHTML = `<strong>Extracted Text:</strong> ${text.trim()}`;
+            } catch (err) {
+                resultDiv.innerHTML = `<strong>Error:</strong> ${err.message}`;
+            }
+        });
+    </script>
+</body>
+</html>
